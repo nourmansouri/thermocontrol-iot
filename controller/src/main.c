@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "alerts.h"
 #include "config.h"
 #include "decision.h"
 #include "sensor_sim.h"
@@ -11,18 +12,30 @@ static void afficher_config(const Config *c)
            c->seuil_min, c->seuil_max, c->intervalle_mesure);
 }
 
-/* Une ligne par mesure : temperature, niveau, action, direction. */
-static void afficher_mesure(int numero, float temperature, const Config *config)
+static const char *etat_texte(const ResultatAlerte *r)
+{
+    if (r->decision.niveau == NORMAL) {
+        return "-";
+    }
+    return r->confirmee ? "CONFIRMEE" : "en attente";
+}
+
+/* Evalue une mesure, met a jour le suivi des alertes et affiche une ligne. */
+static void traiter_mesure(int numero, float temperature, const Config *config,
+                           SuiviAlertes *suivi)
 {
     Decision d;
+    ResultatAlerte r;
 
     if (!temperature_valide(temperature)) {
-        printf("Mesure %3d : %5.1f C | INVALIDE\n", numero, temperature);
+        printf("Mesure %3d : %5.1f C | INVALIDE (ignoree)\n", numero, temperature);
         return;
     }
     d = evaluer_temperature(temperature, config);
-    printf("Mesure %3d : %5.1f C | %-15s | %-13s | %s\n", numero, temperature,
-           niveau_texte(d.niveau), action_texte(d.action), direction_texte(d.direction));
+    r = alertes_traiter(suivi, &d);
+    printf("Mesure %3d : %5.1f C | %-15s | %-6s | cpt=%d | %-10s | %s\n", numero,
+           temperature, niveau_texte(d.niveau), direction_texte(d.direction), r.compteur,
+           etat_texte(&r), action_texte(r.action));
 }
 
 /* thermocontrol.exe config MIN MAX SECONDES */
@@ -51,6 +64,7 @@ static int commande_config(int argc, char *argv[], Config *config)
 static int commande_sim(int argc, char *argv[], const Config *config)
 {
     Simulateur sim;
+    SuiviAlertes suivi;
     ModeSimulation mode;
     int nombre;
     int i;
@@ -64,6 +78,7 @@ static int commande_sim(int argc, char *argv[], const Config *config)
 
     sim_init(&sim, config, 0);
     sim_definir_mode(&sim, mode);
+    alertes_init(&suivi);
 
     if (mode == SIM_FIXE) {
         float fixe;
@@ -77,12 +92,37 @@ static int commande_sim(int argc, char *argv[], const Config *config)
 
     afficher_config(config);
     for (i = 1; i <= nombre; i++) {
-        afficher_mesure(i, simuler_temperature(&sim), config);
+        traiter_mesure(i, simuler_temperature(&sim), config, &suivi);
     }
     return 0;
 }
 
-/* thermocontrol.exe decide TEMPERATURE */
+/* thermocontrol.exe serie T1 T2 T3 ...  (suite de mesures choisies, pour tester) */
+static int commande_serie(int argc, char *argv[], const Config *config)
+{
+    SuiviAlertes suivi;
+    int i;
+
+    if (argc < 3) {
+        fprintf(stderr, "Usage : thermocontrol.exe serie T1 T2 T3 ...\n");
+        return 1;
+    }
+
+    alertes_init(&suivi);
+    afficher_config(config);
+    for (i = 2; i < argc; i++) {
+        float temperature;
+
+        if (sscanf(argv[i], "%f", &temperature) != 1) {
+            fprintf(stderr, "Temperature invalide : %s\n", argv[i]);
+            return 1;
+        }
+        traiter_mesure(i - 1, temperature, config, &suivi);
+    }
+    return 0;
+}
+
+/* thermocontrol.exe decide TEMPERATURE  (decision brute, sans confirmation) */
 static int commande_decide(int argc, char *argv[], const Config *config)
 {
     float temperature;
@@ -118,6 +158,9 @@ int main(int argc, char *argv[])
     }
     if (argc >= 2 && strcmp(argv[1], "sim") == 0) {
         return commande_sim(argc, argv, &config);
+    }
+    if (argc >= 2 && strcmp(argv[1], "serie") == 0) {
+        return commande_serie(argc, argv, &config);
     }
     if (argc >= 2 && strcmp(argv[1], "decide") == 0) {
         return commande_decide(argc, argv, &config);
