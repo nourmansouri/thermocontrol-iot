@@ -1,0 +1,3 @@
+seuil_min=18.0
+seuil_max=30.0
+intervalle_mesure=5
