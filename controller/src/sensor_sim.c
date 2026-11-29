@@ -64,18 +64,3 @@ float simuler_temperature(Simulateur *sim)
     return t;
 }
 
-int sim_mode_depuis_texte(const char *texte, ModeSimulation *mode)
-{
-    if (texte == NULL || mode == NULL) {
-        return -1;
-    }
-    if (strcmp(texte, "aleatoire") == 0) {
-        *mode = SIM_ALEATOIRE;
-        return 0;
-    }
-    if (strcmp(texte, "fixe") == 0) {
-        *mode = SIM_FIXE;
-        return 0;
-    }
-    return -1;
-}

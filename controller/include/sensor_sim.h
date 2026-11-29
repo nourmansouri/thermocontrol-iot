@@ -25,7 +25,4 @@ void sim_definir_fixe(Simulateur *sim, float temperature);
 /* Retourne la prochaine temperature simulee selon le mode courant. */
 float simuler_temperature(Simulateur *sim);
 
-/* Convertit "aleatoire" ou "fixe" en mode. Retourne 0, ou -1 si inconnu. */
-int sim_mode_depuis_texte(const char *texte, ModeSimulation *mode);
-
 #endif
