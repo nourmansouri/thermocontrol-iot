@@ -6,6 +6,7 @@
 #include "config.h"
 #include "decision.h"
 #include "logger.h"
+#include "statistics.h"
 #include "sensor_sim.h"
 
 static void afficher_config(const Config *c)
@@ -124,6 +125,51 @@ static int commande_sim(int argc, char *argv[], const Config *config)
     return 0;
 }
 
+/* thermocontrol.exe rapport [AAAA-MM-JJ]  (aujourd'hui par defaut) */
+static int commande_rapport(int argc, char *argv[], const Config *config)
+{
+    Statistiques stats;
+    int jour;
+    int code;
+
+    if (argc >= 3) {
+        int annee, mois, j;
+
+        if (sscanf(argv[2], "%d-%d-%d", &annee, &mois, &j) != 3 ||
+            mois < 1 || mois > 12 || j < 1 || j > 31) {
+            fprintf(stderr, "Usage : thermocontrol.exe rapport [AAAA-MM-JJ]\n");
+            return 1;
+        }
+        jour = annee * 10000 + mois * 100 + j;
+    } else {
+        time_t maintenant = time(NULL);
+        struct tm *local = localtime(&maintenant);
+
+        if (local == NULL) {
+            return 1;
+        }
+        jour = (local->tm_year + 1900) * 10000 + (local->tm_mon + 1) * 100 + local->tm_mday;
+    }
+
+    code = stats_calculer(jour, config->intervalle_mesure, &stats);
+    if (code == STATS_ERR_FICHIER) {
+        fprintf(stderr, "Journal introuvable : lance d'abord une simulation.\n");
+        return 1;
+    }
+    if (code == STATS_AUCUNE_MESURE) {
+        fprintf(stderr, "Aucune mesure pour cette date.\n");
+        return 1;
+    }
+
+    rapport_ecrire(&stats, stdout);
+    if (rapport_sauvegarder(&stats) != 0) {
+        fprintf(stderr, "Erreur : ecriture du rapport impossible.\n");
+        return 1;
+    }
+    printf("\nRapport enregistre dans %s\n", RAPPORT_FICHIER);
+    return 0;
+}
+
 int main(int argc, char *argv[])
 {
     Config config;
@@ -137,7 +183,11 @@ int main(int argc, char *argv[])
         return commande_sim(argc, argv, &config);
     }
 
+    if (argc >= 2 && strcmp(argv[1], "rapport") == 0) {
+        return commande_rapport(argc, argv, &config);
+    }
+
     afficher_config(&config);
-    printf("Commandes : config MIN MAX SECONDES | sim MODE NOMBRE [TEMPERATURE]\n");
+    printf("Commandes : config MIN MAX SECONDES | sim MODE NOMBRE [TEMPERATURE] | rapport [AAAA-MM-JJ]\n");
     return 0;
 }
