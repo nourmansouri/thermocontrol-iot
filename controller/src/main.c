@@ -2,12 +2,27 @@
 #include <string.h>
 
 #include "config.h"
+#include "decision.h"
 #include "sensor_sim.h"
 
 static void afficher_config(const Config *c)
 {
     printf("Configuration : min=%.1f max=%.1f intervalle=%d s\n",
            c->seuil_min, c->seuil_max, c->intervalle_mesure);
+}
+
+/* Une ligne par mesure : temperature, niveau, action, direction. */
+static void afficher_mesure(int numero, float temperature, const Config *config)
+{
+    Decision d;
+
+    if (!temperature_valide(temperature)) {
+        printf("Mesure %3d : %5.1f C | INVALIDE\n", numero, temperature);
+        return;
+    }
+    d = evaluer_temperature(temperature, config);
+    printf("Mesure %3d : %5.1f C | %-15s | %-13s | %s\n", numero, temperature,
+           niveau_texte(d.niveau), action_texte(d.action), direction_texte(d.direction));
 }
 
 /* thermocontrol.exe config MIN MAX SECONDES */
@@ -32,7 +47,7 @@ static int commande_config(int argc, char *argv[], Config *config)
     return 0;
 }
 
-/* thermocontrol.exe sim MODE NOMBRE [TEMPERATURE]  (TEMPERATURE pour le mode fixe) */
+/* thermocontrol.exe sim MODE NOMBRE [TEMPERATURE]  (TEMPERATURE : mode fixe) */
 static int commande_sim(int argc, char *argv[], const Config *config)
 {
     Simulateur sim;
@@ -62,8 +77,33 @@ static int commande_sim(int argc, char *argv[], const Config *config)
 
     afficher_config(config);
     for (i = 1; i <= nombre; i++) {
-        printf("Mesure %3d : %5.1f C\n", i, simuler_temperature(&sim));
+        afficher_mesure(i, simuler_temperature(&sim), config);
     }
+    return 0;
+}
+
+/* thermocontrol.exe decide TEMPERATURE */
+static int commande_decide(int argc, char *argv[], const Config *config)
+{
+    float temperature;
+    Decision d;
+
+    if (argc != 3 || sscanf(argv[2], "%f", &temperature) != 1) {
+        fprintf(stderr, "Usage : thermocontrol.exe decide TEMPERATURE\n");
+        return 1;
+    }
+    if (!temperature_valide(temperature)) {
+        fprintf(stderr, "Temperature impossible (hors de %.0f..%.0f C).\n",
+                TEMP_MESURE_MIN, TEMP_MESURE_MAX);
+        return 1;
+    }
+
+    d = evaluer_temperature(temperature, config);
+    afficher_config(config);
+    printf("Temperature : %.1f C\n", d.temperature);
+    printf("Ecart       : %.1f C (%s)\n", d.ecart, direction_texte(d.direction));
+    printf("Niveau      : %s\n", niveau_texte(d.niveau));
+    printf("Action      : %s\n", action_texte(d.action));
     return 0;
 }
 
@@ -78,6 +118,9 @@ int main(int argc, char *argv[])
     }
     if (argc >= 2 && strcmp(argv[1], "sim") == 0) {
         return commande_sim(argc, argv, &config);
+    }
+    if (argc >= 2 && strcmp(argv[1], "decide") == 0) {
+        return commande_decide(argc, argv, &config);
     }
 
     afficher_config(&config);
