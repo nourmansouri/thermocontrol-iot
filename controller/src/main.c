@@ -72,7 +72,7 @@ static int commande_sim(int argc, char *argv[], const Config *config)
     if (argc < 4 || sim_mode_depuis_texte(argv[2], &mode) != 0 ||
         sscanf(argv[3], "%d", &nombre) != 1 || nombre < 1 || nombre > 1000) {
         fprintf(stderr, "Usage : thermocontrol.exe sim MODE NOMBRE [TEMPERATURE]\n");
-        fprintf(stderr, "Modes : aleatoire normal depassement critique fixe\n");
+        fprintf(stderr, "Modes : aleatoire fixe\n");
         return 1;
     }
 
