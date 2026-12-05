@@ -1,218 +1,382 @@
-#include <stdio.h>
+
+#include "historique.h"
+#include "communication.h"
+#include <windows.h>
+#include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
-#include "alerts.h"
-#include "config.h"
-#include "decision.h"
-#include "logger.h"
-#include "sensor_sim.h"
-#include "statistics.h"
-
-/* ---------- Saisie au clavier ---------- */
-
-/* Lit une ligne tapee, sans le retour a la ligne. Retourne 0, ou -1 si l'entree est fermee. */
-static int lire_ligne(char *tampon, size_t taille)
+/* Lecture d'un nombre */
+static int lire_nombre(const char *question, double *nombre)
 {
+    char ligne[80];
+
+    printf("%s : ", question);
     fflush(stdout);
-    if (fgets(tampon, (int)taille, stdin) == NULL) {
-        return -1;
-    }
-    tampon[strcspn(tampon, "\r\n")] = '\0';
-    return 0;
-}
 
-/* Pose une question. Entree seule garde la valeur entre crochets.
-   Retourne 0, ou -1 si ce qui est tape n'est pas un nombre. */
-static int demander_nombre(const char *question, float *valeur)
-{
-    char ligne[64];
-    float lu;
+    if (!fgets(ligne, sizeof ligne, stdin))
+        return 0;
 
-    printf("%s [%g] : ", question, *valeur);
-    if (lire_ligne(ligne, sizeof ligne) != 0) {
-        return -1;
-    }
-    if (ligne[0] == '\0') {
+    if (!strchr(ligne, '\n') && !feof(stdin))
+    {
+        int c;
+
+        while ((c = getchar()) != '\n' && c != EOF)
+        {
+        }
+
         return 0;
     }
-    if (sscanf(ligne, "%f", &lu) != 1) {
-        return -1;
-    }
-    *valeur = lu;
-    return 0;
+
+    return convertir_nombre(ligne, nombre);
 }
 
-static int demander_entier(const char *question, int *valeur)
+/* Lecture d'un entier */
+static int lire_entier(const char *question,
+                       int min, int max, int *nombre)
 {
-    float nombre = (float)*valeur;
+    double valeur;
 
-    if (demander_nombre(question, &nombre) != 0) {
-        return -1;
-    }
-    *valeur = (int)nombre;
-    return 0;
+    if (!lire_nombre(question, &valeur))
+        return 0;
+
+    if (valeur < min || valeur > max ||
+        valeur != (int)valeur)
+        return 0;
+
+    *nombre = (int)valeur;
+
+    return 1;
 }
 
-/* ---------- Une mesure ---------- */
-
-/* Decision, suivi des alertes, affichage et journal pour une mesure. */
-static void traiter_mesure(int numero, time_t instant, float temperature,
-                           const Config *config, SuiviAlertes *suivi)
+/* Modification de la configuration */
+static void modifier_config(Config *config)
 {
-    Decision d;
-    ResultatAlerte r;
-    const char *etat;
+    double min, max;
+    int intervalle;
 
-    if (!temperature_valide(temperature)) {
-        printf("Mesure %3d : %5.1f C | INVALIDE (ignoree)\n", numero, temperature);
+    if (!lire_nombre("Seuil minimum", &min) ||
+        !lire_nombre("Seuil maximum", &max) ||
+        !lire_entier("Intervalle (s)",
+                     INTERVALLE_MIN,
+                     INTERVALLE_MAX,
+                     &intervalle) ||
+        min < -40 || min > 125 ||
+        max < -40 || max > 125)
+    {
+        printf("Configuration invalide.\n");
         return;
     }
 
-    d = evaluer_temperature(temperature, config);
-    r = alertes_traiter(suivi, &d);
+    Config nouvelle = {
+        (float)min, (float)max, intervalle
+    };
 
-    etat = (d.niveau == NORMAL) ? "-" : (r.confirmee ? "CONFIRMEE" : "en attente");
-    printf("Mesure %3d : %5.1f C | %-15s | cpt=%d | %-10s | %s\n", numero, temperature,
-           niveau_texte(d.niveau), r.compteur, etat, action_texte(r.action));
-    if (d.niveau != NORMAL) {
-        printf("   -> %s : temperature %s (%.1f C d'ecart)\n", niveau_texte(d.niveau),
-               d.direction == DIRECTION_HAUTE ? "trop haute" : "trop basse", d.ecart);
-    }
-
-    if (journal_ecrire(instant, temperature, &r) != 0) {
-        printf("Erreur : ecriture du journal impossible.\n");
-    }
-}
-
-/* ---------- Les 3 actions du menu ---------- */
-
-/* Le temps est simule : chaque mesure est datee de "intervalle" secondes apres la
-   precedente, sans attendre. "horloge" et "suivi" gardent leur valeur d'une
-   surveillance a l'autre. */
-static void menu_surveillance(const Config *config, SuiviAlertes *suivi, time_t *horloge)
-{
-    Simulateur sim;
-    time_t maintenant = time(NULL);
-    float fixe = (config->seuil_min + config->seuil_max) / 2.0f;
-    int mode = 1;
-    int nombre = 10;
-    int i;
-
-    printf("\nMode du capteur : 1 = aleatoire, 2 = fixe\n");
-    if (demander_entier("Mode", &mode) != 0 || (mode != 1 && mode != 2)) {
-        printf("Saisie invalide.\n");
-        return;
-    }
-    if (mode == 2 && demander_nombre("Temperature fixe (C)", &fixe) != 0) {
-        printf("Saisie invalide.\n");
-        return;
-    }
-    if (demander_entier("Nombre de mesures", &nombre) != 0 || nombre < 1 || nombre > 1000) {
-        printf("Saisie invalide.\n");
+    if (!valider_config(&nouvelle))
+    {
+        printf("Configuration invalide.\n");
         return;
     }
 
-    sim_init(&sim, config, 0);
-    sim_definir_mode(&sim, mode == 2 ? SIM_FIXE : SIM_ALEATOIRE);
-    sim_definir_fixe(&sim, fixe);
-    if (*horloge < maintenant) {
-        *horloge = maintenant;
-    }
-
-    printf("\n");
-    for (i = 1; i <= nombre; i++) {
-        traiter_mesure(i, *horloge, simuler_temperature(&sim), config, suivi);
-        *horloge += config->intervalle_mesure;
-    }
-}
-
-static void menu_config(Config *config)
-{
-    Config nouvelle = *config;
-
-    printf("\n(Entree seule = garder la valeur entre crochets)\n");
-    if (demander_nombre("Seuil minimum (C)", &nouvelle.seuil_min) != 0 ||
-        demander_nombre("Seuil maximum (C)", &nouvelle.seuil_max) != 0 ||
-        demander_entier("Intervalle entre mesures (s)", &nouvelle.intervalle_mesure) != 0) {
-        printf("Saisie invalide : configuration inchangee.\n");
+    if (!sauvegarder_config(&nouvelle))
+    {
+        printf("Erreur de sauvegarde.\n");
         return;
     }
-    if (sauvegarder_config(&nouvelle) != CONFIG_OK) {
-        printf("Valeurs refusees (min < max, intervalle de %d a %d s) : "
-               "configuration inchangee.\n", INTERVALLE_MIN, INTERVALLE_MAX);
-        return;
-    }
+
     *config = nouvelle;
+
     printf("Configuration sauvegardee.\n");
 }
 
-static void menu_rapport(const Config *config)
+/* Determiner la commande a envoyer */
+static char commande_alerte(const Etat *etat)
 {
-    Statistiques stats;
-    time_t maintenant = time(NULL);
-    struct tm *local = localtime(&maintenant);
-    int jour;
+    if (etat->niveau == NORMAL)
+        return '0';
 
-    if (local == NULL) {
-        return;
-    }
-    jour = (local->tm_year + 1900) * 10000 + (local->tm_mon + 1) * 100 + local->tm_mday;
+    if (!etat->confirmee)
+        return 'X';
 
-    if (stats_calculer(jour, config->intervalle_mesure, &stats) != STATS_OK) {
-        printf("Aucune mesure aujourd'hui : lance d'abord une surveillance.\n");
-        return;
-    }
-
-    printf("\n");
-    rapport_ecrire(&stats, stdout);
-    if (rapport_sauvegarder(&stats) != 0) {
-        printf("Erreur : ecriture du rapport impossible.\n");
-        return;
-    }
-    printf("\nRapport enregistre dans %s\n", RAPPORT_FICHIER);
+    return '0' + etat->niveau;
 }
 
-/* ---------- Programme principal ---------- */
+/* Attendre entre deux mesures */
+static int attendre(int secondes, char commande)
+{
+    for (int i = 0; i < secondes; i++)
+    {
+        Sleep(1000);
 
+        // Maintenir la communication avec l'ESP32
+        if (i < secondes - 1)
+        {
+            if (!envoyer_commande(commande))
+                return 0;
+        }
+    }
+
+    return 1;
+}
+
+/* Surveillance reelle ou simulee */
+static void surveillance(const Config *config,
+                         char source)
+{
+    Etat etat = {0};
+
+    int mode = 1;
+    int nombre;
+    int materiel = 1;
+
+    double fixe = 0;
+
+    // Choix du mode de simulation
+    if (source == SIMULATION)
+    {
+        if (!lire_entier("1 = aleatoire, 2 = fixe",
+                         1, 2, &mode))
+        {
+            printf("Mode invalide.\n");
+            return;
+        }
+
+        if (mode == 2)
+        {
+            if (!lire_nombre("Temperature fixe", &fixe) ||
+                fixe < -50 || fixe > 150)
+            {
+                printf("Temperature invalide.\n");
+                return;
+            }
+        }
+
+        if (!lire_entier("Utiliser ESP32 ? 1=Oui, 0=Non",
+                         0, 1, &materiel))
+        {
+            printf("Choix invalide.\n");
+            return;
+        }
+    }
+
+    if (!lire_entier("Nombre de mesures",
+                     1, 1000, &nombre))
+    {
+        printf("Nombre invalide.\n");
+        return;
+    }
+
+    // Connexion si le materiel est necessaire
+    if (materiel)
+    {
+        if (!connecter_esp32(PORT_ESP32))
+            return;
+    }
+
+    float temperature = 0;
+    Statistiques stats = {0};
+
+    int mesure_enregistree = 0;
+
+    for (int i = 0; i < nombre; i++)
+    {
+        // Acquisition de la temperature
+        if (source == REEL)
+        {
+            if (!lire_temperature_reelle(&temperature))
+            {
+                printf("Erreur de lecture du capteur.\n");
+                break;
+            }
+        }
+        else
+        {
+            if (mode == 1)
+                temperature = simuler_temperature();
+
+            else
+                temperature = (float)fixe;
+        }
+
+        // Moteur de decision
+        traiter_temperature(temperature, config, &etat);
+
+        // Affichage dans le terminal
+        printf("Mesure %d : %.2f C | %s | Compteur=%d | %s\n",
+               i + 1,
+               temperature,
+               niveau_texte(etat.niveau),
+               etat.compteur,
+               confirmation_texte(&etat));
+
+        // Determination de la commande
+        char commande = commande_alerte(&etat);
+
+        // Commande physique
+        int commande_ok = 1;
+
+        if (materiel)
+            commande_ok = envoyer_commande(commande);
+
+        // Enregistrement dans le journal
+        if (!journal_ecrire(time(NULL),
+                            temperature,
+                            &etat,
+                            config->intervalle_mesure,
+                            source))
+        {
+            printf("Erreur journal.\n");
+            break;
+        }
+
+        mesure_enregistree = 0;
+
+        // Calcul des statistiques
+        if (!stats_calculer(jour_actuel(), source, &stats))
+        {
+            printf("Erreur statistiques.\n");
+            break;
+        }
+
+        mesure_enregistree = 1;
+
+        // Mise a jour du rapport
+        if (!rapport_sauvegarder())
+            printf("Erreur rapport.\n");
+
+        // Mise a jour de l'interface
+        if (!dashboard_ecrire(config,
+                              temperature,
+                              &etat,
+                              &stats,
+                              source,
+                              materiel && commande_ok))
+        {
+            printf("Erreur interface.\n");
+        }
+
+        if (!commande_ok)
+        {
+            printf("Communication interrompue.\n");
+            break;
+        }
+
+        // Attente reelle si l'ESP32 est utilise
+        if (materiel)
+        {
+            if (!attendre(config->intervalle_mesure,
+                          commande))
+            {
+                printf("Connexion perdue.\n");
+                break;
+            }
+        }
+    }
+
+    // Arreter les LEDs et le buzzer
+    if (materiel)
+        deconnecter_esp32();
+
+    // Indiquer que la surveillance est terminee
+    if (mesure_enregistree)
+    {
+        dashboard_ecrire(config,
+                         temperature,
+                         &etat,
+                         &stats,
+                         source,
+                         0);
+    }
+
+    printf("Surveillance terminee.\n");
+    printf("Interface : %s\n", DASHBOARD_FICHIER);
+}
+
+/* Afficher le rapport journalier */
+static void afficher_rapport(void)
+{
+    Statistiques reel;
+    Statistiques simulation;
+
+    int jour = jour_actuel();
+
+    int ok_reel = stats_calculer(jour, REEL, &reel);
+    int ok_sim = stats_calculer(jour, SIMULATION, &simulation);
+
+    if (ok_reel)
+        rapport_ecrire(&reel, REEL, stdout);
+    else
+        printf("Aucune mesure reelle exploitable.\n");
+
+    if (ok_sim)
+        rapport_ecrire(&simulation, SIMULATION, stdout);
+    else
+        printf("Aucune mesure simulee exploitable.\n");
+
+    if (ok_reel || ok_sim)
+    {
+        if (!rapport_sauvegarder())
+            printf("Erreur rapport.\n");
+    }
+}
+
+/* Programme principal */
 int main(void)
 {
     Config config;
-    SuiviAlertes suivi;
-    time_t horloge = time(NULL);
-    char ligne[64];
 
-    charger_config(&config);
-    alertes_init(&suivi);
+    srand((unsigned)time(NULL));
 
-    for (;;) {
-        int choix = 0;
+    if (!charger_config(&config))
+        printf("Configuration par defaut.\n");
 
+    while (1)
+    {
         printf("\n=== ThermoControl IoT ===\n");
-        printf("Configuration : min=%.1f max=%.1f intervalle=%d s\n",
-               config.seuil_min, config.seuil_max, config.intervalle_mesure);
-        printf("1. Lancer la surveillance (simulation)\n");
-        printf("2. Modifier la configuration\n");
-        printf("3. Generer le rapport journalier\n");
-        printf("4. Quitter\n");
-        printf("Choix : ");
-        if (lire_ligne(ligne, sizeof ligne) != 0 || sscanf(ligne, "%d", &choix) != 1) {
-            choix = 0;
+
+        printf("Min=%.2f | Max=%.2f | Intervalle=%d s\n",
+               config.seuil_min,
+               config.seuil_max,
+               config.intervalle_mesure);
+
+        printf("\n1. Simulation\n");
+        printf("2. Surveillance reelle (ESP32)\n");
+        printf("3. Modifier la configuration\n");
+        printf("4. Rapport journalier\n");
+        printf("5. Quitter\n");
+
+        int choix;
+
+        if (!lire_entier("Choix", 1, 5, &choix))
+        {
+            if (feof(stdin) || ferror(stdin))
+                break;
+
+            printf("Choix invalide.\n");
+            continue;
         }
 
-        if (choix == 4) {
-            break;
-        } else if (choix == 1) {
-            menu_surveillance(&config, &suivi, &horloge);
-        } else if (choix == 2) {
-            menu_config(&config);
-        } else if (choix == 3) {
-            menu_rapport(&config);
-        } else {
-            printf("Choix invalide.\n");
+        switch (choix)
+        {
+            case 1:
+                surveillance(&config, SIMULATION);
+                break;
+
+            case 2:
+                surveillance(&config, REEL);
+                break;
+
+            case 3:
+                modifier_config(&config);
+                break;
+
+            case 4:
+                afficher_rapport();
+                break;
+
+            case 5:
+                return 0;
         }
     }
 
-    printf("Au revoir.\n");
     return 0;
 }

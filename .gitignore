@@ -1,18 +1,8 @@
-# Binaires et objets
-*.o
-*.exe
-controller/thermocontrol
-tests/test_controller
 
-# Donnees generees a l'execution
+*.exe
+*.o
+.vscode/
 controller/data/journal.txt
 controller/data/rapport_journalier.txt
-
-# ESP-IDF
+controller/data/dashboard.html
 esp32/build/
-esp32/sdkconfig
-esp32/sdkconfig.old
-
-# Editeurs
-.vscode/
-.idea/

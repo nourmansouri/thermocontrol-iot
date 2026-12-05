@@ -1,21 +1,23 @@
-CC      = gcc
-CFLAGS  = -std=c11 -Wall -Wextra -pedantic -Iinclude
-TARGET  = thermocontrol.exe
-TEST    = test_controller.exe
-SRC     = $(wildcard src/*.c)
-LIBSRC  = $(filter-out src/main.c,$(SRC))
+
+CC = gcc
+CFLAGS = -std=c11 -Wall -Wextra -pedantic -Iinclude
+SRC = $(wildcard src/*.c)
 HEADERS = $(wildcard include/*.h)
+LIBSRC = $(filter-out src/main.c,$(SRC))
 
-all: $(TARGET)
+all: thermocontrol.exe
 
-$(TARGET): $(SRC) $(HEADERS)
-	$(CC) $(CFLAGS) $(SRC) -o $(TARGET)
+thermocontrol.exe: $(SRC) $(HEADERS)
+	$(CC) $(CFLAGS) $(SRC) -o $@
 
-# make test : compile les tests (on les lance ensuite avec .\test_controller.exe)
 test: $(LIBSRC) ../tests/test_controller.c $(HEADERS)
-	$(CC) $(CFLAGS) ../tests/test_controller.c $(LIBSRC) -o $(TEST)
+	$(CC) $(CFLAGS) ../tests/test_controller.c $(LIBSRC) -o test_controller.exe
 
 clean:
-	-del /Q $(TARGET) $(TEST)
+ifeq ($(OS),Windows_NT)
+	cmd /C "if exist thermocontrol.exe del /Q thermocontrol.exe & if exist test_controller.exe del /Q test_controller.exe"
+else
+	rm -f thermocontrol.exe test_controller.exe
+endif
 
 .PHONY: all test clean
